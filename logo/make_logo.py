@@ -28,6 +28,11 @@ SUBTITLE_FONT = "/usr/share/fonts/opentype/inter/Inter-SemiBold.otf"
 
 TITLE_CAP_HEIGHT = 120      # px height of the big letters
 LETTER_GAP = -5             # px between big letters (negative = overlap)
+PAIR_ADJUST = {             # extra px for specific letter pairs (+ looser, - tighter)
+    "SA": -14,              # S + pointed A: pull in to fill the open space
+    "LI": 9,                # straight stems need more air than diagonals
+    "IN": 9,
+}
 KNOCKOUT = 2.5             # px white outline around each letter, so overlaps
                            # read as a clean cut (0 = letters merge)
 SUBTITLE_CAP_HEIGHT = 26
@@ -145,7 +150,12 @@ elif CUSTOM_A == "first" and "A" in TITLE:
 else:
     custom_a_at = set()
 
-title_w = sum(title_ink_width(c) for c in TITLE) + LETTER_GAP * (len(TITLE) - 1)
+def gap_after(i):
+    return LETTER_GAP + PAIR_ADJUST.get(TITLE[i:i + 2], 0)
+
+
+title_w = sum(title_ink_width(c) for c in TITLE) \
+    + sum(gap_after(i) for i in range(len(TITLE) - 1))
 
 # subtitle: measure ink edge to ink edge
 sub_adv = sum(sf.advance(c) for c in SUBTITLE[:-1])
@@ -185,7 +195,7 @@ for i, c in enumerate(TITLE):
                              stroke_width=2 * halo))
         else:
             d.append(dw.Path(tf.path(c, x - tf.ink(c)[0], baseline), fill=INK))
-    x += w + LETTER_GAP
+    x += w + (gap_after(i) if i < len(TITLE) - 1 else 0)
 
 # subtitle
 baseline2 = baseline + GAP_BETWEEN_LINES + SUBTITLE_CAP_HEIGHT
