@@ -42,11 +42,18 @@ GAP_BETWEEN_LINES = 34
 CUSTOM_A = "first"          # which A gets the V + triangle: "first", "all" or None
 A_TRIANGLE_GAP = 7          # px gap between the V's legs and the triangle
 
+A2_STYLE = "point"          # the other A(s): "point" (sharp, like the first A),
+                            # "flat" (flat top, like S L I N) or "font" (Inter's own)
+A2_FLAT_TOP = 14            # px width of the flat top when A2_STYLE = "flat"
+A2_WIDTH = 124              # px width of the drawn A
+A2_LEG_WEIGHT = 0.88        # diagonal thickness relative to the stems
+A2_BAR = (0.17, 0.78)       # crossbar: bottom height (x cap height), thickness (x stem)
+
 CUSTOM_S = True             # geometric S with flat top and bottom
 S_WIDTH = 100               # px width of the custom S
 
 INK = "#1f2d27"             # letters
-ACCENT = "#3f9b4a"          # the triangle inside the A
+ACCENT = "#d4a537"          # gold triangle inside the A
 BACKGROUND = "#ffffff"      # set to None for a transparent background
 PADDING = 50
 KNOCK_COLOR = BACKGROUND or "#ffffff"
@@ -110,6 +117,31 @@ def custom_a(x, baseline, width, height, stem, gap, halo=0):
     return [dw.Lines(*v, close=True, fill=INK), dw.Lines(*tri, close=True, fill=ACCENT)]
 
 
+def geometric_a(x, baseline, width, height, stem, flat_top, halo=0):
+    """Straight-sided A with a crossbar; flat_top=0 gives a sharp point."""
+    run = (width - flat_top) / 2
+    slope = height / run
+    leg = stem * A2_LEG_WEIGHT * (1 + 1 / slope ** 2) ** 0.5
+    top = baseline - height
+
+    def inner(h):  # x of the left/right inner edge at height h above baseline
+        return x + leg + h / slope, x + width - leg - h / slope
+
+    apex_h = (width / 2 - leg) * slope
+    bar_lo = height * A2_BAR[0]
+    bar_hi = bar_lo + stem * A2_BAR[1]
+    lo_l, lo_r = inner(bar_lo)
+    hi_l, hi_r = inner(bar_hi)
+    p = dw.Path(fill=KNOCK_COLOR if halo else INK, fill_rule="evenodd",
+                stroke=KNOCK_COLOR if halo else "none", stroke_width=2 * halo)
+    p.M(x, baseline).L(x + run, top).H(x + run + flat_top).L(x + width, baseline)
+    p.H(x + width - leg).L(lo_r, baseline - bar_lo).H(lo_l).L(x + leg, baseline).Z()
+    if apex_h > bar_hi:  # the triangular hole above the crossbar
+        p.M(hi_l, baseline - bar_hi).L(x + width / 2, baseline - apex_h)
+        p.L(hi_r, baseline - bar_hi).Z()
+    return [p]
+
+
 def custom_s(x, baseline, width, height, stem, halo=0):
     """S built from flat bars joined by half-round turns (drawn as a thick stroke).
 
@@ -139,6 +171,8 @@ stem = tf.stem()
 def title_ink_width(ch):
     if ch == "S" and CUSTOM_S:
         return S_WIDTH
+    if ch == "A" and A2_STYLE != "font":
+        return A2_WIDTH
     left, right = tf.ink(ch)
     return right - left
 
@@ -187,6 +221,9 @@ for i, c in enumerate(TITLE):
         if i in custom_a_at:
             d.extend(custom_a(x, baseline, w, TITLE_CAP_HEIGHT, stem,
                               A_TRIANGLE_GAP, halo))
+        elif c == "A" and A2_STYLE != "font":
+            d.extend(geometric_a(x, baseline, w, TITLE_CAP_HEIGHT, stem,
+                                 A2_FLAT_TOP if A2_STYLE == "flat" else 0, halo))
         elif c == "S" and CUSTOM_S:
             d.extend(custom_s(x, baseline, w, TITLE_CAP_HEIGHT, stem, halo))
         elif halo:
