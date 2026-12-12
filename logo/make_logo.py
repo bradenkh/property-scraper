@@ -27,7 +27,9 @@ TITLE_FONT = "/usr/share/fonts/opentype/inter/Inter-ExtraBold.otf"
 SUBTITLE_FONT = "/usr/share/fonts/opentype/inter/Inter-SemiBold.otf"
 
 TITLE_CAP_HEIGHT = 120      # px height of the big letters
-LETTER_GAP = 9              # px of white space between big letters
+LETTER_GAP = -5             # px between big letters (negative = overlap)
+KNOCKOUT = 2.5             # px white outline around each letter, so overlaps
+                           # read as a clean cut (0 = letters merge)
 SUBTITLE_CAP_HEIGHT = 26
 SUBTITLE_TRACKING = "auto"  # "auto" = stretch to the title's width, or a px number
 GAP_BETWEEN_LINES = 34
@@ -42,6 +44,7 @@ INK = "#1f2d27"             # letters
 ACCENT = "#3f9b4a"          # the triangle inside the A
 BACKGROUND = "#ffffff"      # set to None for a transparent background
 PADDING = 50
+KNOCK_COLOR = BACKGROUND or "#ffffff"
 
 # ---------------------------------------------------------------- helpers
 
@@ -80,8 +83,10 @@ class Font:
         return right - left
 
 
-def custom_a(x, baseline, width, height, stem, gap):
-    """Upside-down V (no crossbar) with a filled triangle tucked inside."""
+def custom_a(x, baseline, width, height, stem, gap, halo=0):
+    """Upside-down V (no crossbar) with a filled triangle tucked inside.
+
+    With halo > 0, returns just the white knockout outline instead."""
     half = width / 2
     slope = height / half
     # horizontal leg thickness that gives the same visual weight as the stem
@@ -94,23 +99,29 @@ def custom_a(x, baseline, width, height, stem, gap):
     inset = leg + gap * k
     tri = [x + inset, baseline, apex_x, top + inset * slope,
            x + width - inset, baseline]
-    return dw.Lines(*v, close=True, fill=INK), dw.Lines(*tri, close=True, fill=ACCENT)
+    if halo:
+        return [dw.Lines(*v, close=True, fill=KNOCK_COLOR, stroke=KNOCK_COLOR,
+                         stroke_width=2 * halo, stroke_linejoin="miter")]
+    return [dw.Lines(*v, close=True, fill=INK), dw.Lines(*tri, close=True, fill=ACCENT)]
 
 
-def custom_s(x, baseline, width, height, stem):
-    """S built from flat bars joined by half-round turns (drawn as a thick stroke)."""
+def custom_s(x, baseline, width, height, stem, halo=0):
+    """S built from flat bars joined by half-round turns (drawn as a thick stroke).
+
+    With halo > 0, returns just the white knockout outline instead."""
     t = stem
     r = (height - t) / 4          # radius of each turn's centerline
     R = r + t / 2                 # outer radius
     top = baseline - height
     yt, ym, yb = top + t / 2, top + height / 2, baseline - t / 2
-    p = dw.Path(stroke=INK, stroke_width=t, fill="none")
-    p.M(x + width, yt).H(x + R)
+    p = dw.Path(stroke=KNOCK_COLOR if halo else INK, stroke_width=t + 2 * halo,
+                fill="none")
+    p.M(x + width + halo, yt).H(x + R)
     p.A(r, r, 0, 0, 0, x + R, ym)            # left turn
     p.H(x + width - R)
     p.A(r, r, 0, 0, 1, x + width - R, yb)    # right turn
-    p.H(x)
-    return p
+    p.H(x - halo)
+    return [p]
 
 
 # ---------------------------------------------------------------- layout
@@ -155,17 +166,25 @@ d = dw.Drawing(W, H)
 if BACKGROUND:
     d.append(dw.Rectangle(0, 0, W, H, fill=BACKGROUND))
 
-# title: place each letter by its visible edges so gaps are even
+# title: place each letter by its visible edges so gaps are even.
+# Each letter is drawn on top of a white outline of itself, so where letters
+# overlap, the later one cuts a thin white line into the one before it.
 baseline = PADDING + TITLE_CAP_HEIGHT
 x = PADDING + (content_w - title_w) / 2
 for i, c in enumerate(TITLE):
     w = title_ink_width(c)
-    if i in custom_a_at:
-        d.extend(custom_a(x, baseline, w, TITLE_CAP_HEIGHT, stem, A_TRIANGLE_GAP))
-    elif c == "S" and CUSTOM_S:
-        d.append(custom_s(x, baseline, w, TITLE_CAP_HEIGHT, stem))
-    else:
-        d.append(dw.Path(tf.path(c, x - tf.ink(c)[0], baseline), fill=INK))
+    for halo in ([KNOCKOUT] if KNOCKOUT else []) + [0]:
+        if i in custom_a_at:
+            d.extend(custom_a(x, baseline, w, TITLE_CAP_HEIGHT, stem,
+                              A_TRIANGLE_GAP, halo))
+        elif c == "S" and CUSTOM_S:
+            d.extend(custom_s(x, baseline, w, TITLE_CAP_HEIGHT, stem, halo))
+        elif halo:
+            d.append(dw.Path(tf.path(c, x - tf.ink(c)[0], baseline),
+                             fill=KNOCK_COLOR, stroke=KNOCK_COLOR,
+                             stroke_width=2 * halo))
+        else:
+            d.append(dw.Path(tf.path(c, x - tf.ink(c)[0], baseline), fill=INK))
     x += w + LETTER_GAP
 
 # subtitle
