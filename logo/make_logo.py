@@ -32,7 +32,7 @@ SUBTITLE_CAP_HEIGHT = 26
 SUBTITLE_TRACKING = "auto"  # "auto" = stretch to the title's width, or a px number
 GAP_BETWEEN_LINES = 34
 
-CUSTOM_A = True             # draw every "A" as an upside-down V + triangle
+CUSTOM_A = "first"          # which A gets the V + triangle: "first", "all" or None
 A_TRIANGLE_GAP = 7          # px gap between the V's legs and the triangle
 
 CUSTOM_S = True             # geometric S with flat top and bottom
@@ -127,6 +127,13 @@ def title_ink_width(ch):
     return right - left
 
 
+if CUSTOM_A == "all":
+    custom_a_at = {i for i, c in enumerate(TITLE) if c == "A"}
+elif CUSTOM_A == "first" and "A" in TITLE:
+    custom_a_at = {TITLE.index("A")}
+else:
+    custom_a_at = set()
+
 title_w = sum(title_ink_width(c) for c in TITLE) + LETTER_GAP * (len(TITLE) - 1)
 
 # subtitle: measure ink edge to ink edge
@@ -151,9 +158,9 @@ if BACKGROUND:
 # title: place each letter by its visible edges so gaps are even
 baseline = PADDING + TITLE_CAP_HEIGHT
 x = PADDING + (content_w - title_w) / 2
-for c in TITLE:
+for i, c in enumerate(TITLE):
     w = title_ink_width(c)
-    if c == "A" and CUSTOM_A:
+    if i in custom_a_at:
         d.extend(custom_a(x, baseline, w, TITLE_CAP_HEIGHT, stem, A_TRIANGLE_GAP))
     elif c == "S" and CUSTOM_S:
         d.append(custom_s(x, baseline, w, TITLE_CAP_HEIGHT, stem))
