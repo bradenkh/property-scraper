@@ -1,7 +1,7 @@
 """Salinas Environmental Crew logo.
 
 Run:  python3 logo/make_logo.py
-Out:  logo/salinas_logo.svg  +  logo/salinas_logo.png  (and a 2x PNG)
+Out:  logo/salinas_logo.svg  +  logo/salinas_logo.png  (and a 3x PNG)
 
 All text is converted to vector outlines, so the SVG looks the same
 everywhere, even on machines without the font installed.
@@ -11,6 +11,7 @@ Requires: pip install drawsvg cairosvg fonttools
 from pathlib import Path
 
 import drawsvg as dw
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
@@ -21,18 +22,21 @@ OUT_DIR = Path(__file__).parent
 TITLE = "SALINAS"
 SUBTITLE = "ENVIRONMENTAL CREW"
 
-TITLE_FONT = "/usr/share/fonts/opentype/inter/Inter-Black.otf"
+# Inter weights available: Bold, ExtraBold, Black (heaviest)
+TITLE_FONT = "/usr/share/fonts/opentype/inter/Inter-ExtraBold.otf"
 SUBTITLE_FONT = "/usr/share/fonts/opentype/inter/Inter-SemiBold.otf"
 
 TITLE_CAP_HEIGHT = 120      # px height of the big letters
-TITLE_TRACKING = 10         # extra px between big letters
+LETTER_GAP = 9              # px of white space between big letters
 SUBTITLE_CAP_HEIGHT = 26
-SUBTITLE_TRACKING = 9.5     # wide spacing so it spans the title
+SUBTITLE_TRACKING = "auto"  # "auto" = stretch to the title's width, or a px number
 GAP_BETWEEN_LINES = 34
 
 CUSTOM_A = True             # draw every "A" as an upside-down V + triangle
-A_WIDTH_FACTOR = 1.0        # 1.0 = same width as the font's own A
 A_TRIANGLE_GAP = 7          # px gap between the V's legs and the triangle
+
+CUSTOM_S = True             # geometric S with flat top and bottom
+S_WIDTH = 100               # px width of the custom S
 
 INK = "#1f2d27"             # letters
 ACCENT = "#3f9b4a"          # the triangle inside the A
@@ -43,80 +47,98 @@ PADDING = 50
 
 
 class Font:
-    def __init__(self, path):
+    def __init__(self, path, cap_px):
         self.tt = TTFont(path)
         self.glyphs = self.tt.getGlyphSet()
         self.cmap = self.tt.getBestCmap()
-        self.cap = self.tt["OS/2"].sCapHeight
+        self.scale = cap_px / self.tt["OS/2"].sCapHeight
 
-    def scale_for(self, cap_px):
-        return cap_px / self.cap
+    def _glyph(self, ch):
+        return self.glyphs[self.cmap[ord(ch)]]
 
-    def advance(self, ch, scale):
-        return self.glyphs[self.cmap[ord(ch)]].width * scale
+    def advance(self, ch):
+        return self._glyph(ch).width * self.scale
 
-    def path(self, ch, x, baseline, scale):
+    def ink(self, ch):
+        """(left, right) edges of the visible shape, relative to the origin."""
+        bp = BoundsPen(self.glyphs)
+        self._glyph(ch).draw(bp)
+        if bp.bounds is None:  # space
+            return 0, 0
+        return bp.bounds[0] * self.scale, bp.bounds[2] * self.scale
+
+    def path(self, ch, x, baseline):
         """SVG path data for one glyph, placed with its origin at (x, baseline)."""
         pen = SVGPathPen(self.glyphs)
-        # font units are y-up; SVG is y-down, so flip y
-        self.glyphs[self.cmap[ord(ch)]].draw(
-            TransformPen(pen, (scale, 0, 0, -scale, x, baseline)))
+        s = self.scale  # font units are y-up; SVG is y-down, so flip y
+        self._glyph(ch).draw(TransformPen(pen, (s, 0, 0, -s, x, baseline)))
         return pen.getCommands()
 
-    def stem_width(self, scale):
-        """Width of the vertical stroke of 'I', used to match the custom A."""
-        from fontTools.pens.boundsPen import BoundsPen
-        bp = BoundsPen(self.glyphs)
-        self.glyphs[self.cmap[ord("I")]].draw(bp)
-        return (bp.bounds[2] - bp.bounds[0]) * scale
+    def stem(self):
+        """Thickness of the vertical stroke of 'I', used to match custom letters."""
+        left, right = self.ink("I")
+        return right - left
 
 
 def custom_a(x, baseline, width, height, stem, gap):
-    """Upside-down V (no crossbar) with a filled triangle tucked inside.
-
-    Returns (v_polygon_points, triangle_points).
-    """
+    """Upside-down V (no crossbar) with a filled triangle tucked inside."""
     half = width / 2
-    slope = height / half                  # rise per px of run along a leg
+    slope = height / half
     # horizontal leg thickness that gives the same visual weight as the stem
-    leg = stem * (1 + 1 / slope ** 2) ** 0.5
+    k = (1 + 1 / slope ** 2) ** 0.5
+    leg = stem * k
     apex_x = x + half
     top = baseline - height
+    v = [x, baseline, apex_x, top, x + width, baseline,
+         x + width - leg, baseline, apex_x, top + leg * slope, x + leg, baseline]
+    inset = leg + gap * k
+    tri = [x + inset, baseline, apex_x, top + inset * slope,
+           x + width - inset, baseline]
+    return dw.Lines(*v, close=True, fill=INK), dw.Lines(*tri, close=True, fill=ACCENT)
 
-    v = [
-        x, baseline,                                   # outer left foot
-        apex_x, top,                                   # outer apex
-        x + width, baseline,                           # outer right foot
-        x + width - leg, baseline,                     # inner right foot
-        apex_x, top + leg * slope,                     # inner apex
-        x + leg, baseline,                             # inner left foot
-    ]
 
-    inset = leg + gap * (1 + 1 / slope ** 2) ** 0.5    # keep gap even along legs
-    tri = [
-        x + inset, baseline,
-        apex_x, top + inset * slope,
-        x + width - inset, baseline,
-    ]
-    return v, tri
+def custom_s(x, baseline, width, height, stem):
+    """S built from flat bars joined by half-round turns (drawn as a thick stroke)."""
+    t = stem
+    r = (height - t) / 4          # radius of each turn's centerline
+    R = r + t / 2                 # outer radius
+    top = baseline - height
+    yt, ym, yb = top + t / 2, top + height / 2, baseline - t / 2
+    p = dw.Path(stroke=INK, stroke_width=t, fill="none")
+    p.M(x + width, yt).H(x + R)
+    p.A(r, r, 0, 0, 0, x + R, ym)            # left turn
+    p.H(x + width - R)
+    p.A(r, r, 0, 0, 1, x + width - R, yb)    # right turn
+    p.H(x)
+    return p
 
 
 # ---------------------------------------------------------------- layout
 
-title_font = Font(TITLE_FONT)
-sub_font = Font(SUBTITLE_FONT)
-ts = title_font.scale_for(TITLE_CAP_HEIGHT)
-ss = sub_font.scale_for(SUBTITLE_CAP_HEIGHT)
-stem = title_font.stem_width(ts)
+tf = Font(TITLE_FONT, TITLE_CAP_HEIGHT)
+sf = Font(SUBTITLE_FONT, SUBTITLE_CAP_HEIGHT)
+stem = tf.stem()
 
-# measure the title
-def a_width():
-    return title_font.advance("A", ts) * A_WIDTH_FACTOR
 
-title_w = sum((a_width() if (c == "A" and CUSTOM_A) else title_font.advance(c, ts))
-              for c in TITLE) + TITLE_TRACKING * (len(TITLE) - 1)
-sub_w = sum(sub_font.advance(c, ss) for c in SUBTITLE) \
-    + SUBTITLE_TRACKING * (len(SUBTITLE) - 1)
+def title_ink_width(ch):
+    if ch == "S" and CUSTOM_S:
+        return S_WIDTH
+    left, right = tf.ink(ch)
+    return right - left
+
+
+title_w = sum(title_ink_width(c) for c in TITLE) + LETTER_GAP * (len(TITLE) - 1)
+
+# subtitle: measure ink edge to ink edge
+sub_adv = sum(sf.advance(c) for c in SUBTITLE[:-1])
+sub_first_l = sf.ink(SUBTITLE[0])[0]
+sub_last_r = sf.ink(SUBTITLE[-1])[1]
+sub_base_w = sub_adv + sub_last_r - sub_first_l
+if SUBTITLE_TRACKING == "auto":
+    track = (title_w - sub_base_w) / (len(SUBTITLE) - 1)
+else:
+    track = SUBTITLE_TRACKING
+sub_w = sub_base_w + track * (len(SUBTITLE) - 1)
 
 content_w = max(title_w, sub_w)
 W = content_w + 2 * PADDING
@@ -126,31 +148,26 @@ d = dw.Drawing(W, H)
 if BACKGROUND:
     d.append(dw.Rectangle(0, 0, W, H, fill=BACKGROUND))
 
-# title
+# title: place each letter by its visible edges so gaps are even
 baseline = PADDING + TITLE_CAP_HEIGHT
 x = PADDING + (content_w - title_w) / 2
 for c in TITLE:
+    w = title_ink_width(c)
     if c == "A" and CUSTOM_A:
-        w = a_width()
-        # Inter's own A has ~3% side bearing; trim it so spacing matches
-        sb = w * 0.03
-        v, tri = custom_a(x + sb, baseline, w - 2 * sb, TITLE_CAP_HEIGHT,
-                          stem, A_TRIANGLE_GAP)
-        d.append(dw.Lines(*v, close=True, fill=INK))
-        d.append(dw.Lines(*tri, close=True, fill=ACCENT))
-        x += w
+        d.extend(custom_a(x, baseline, w, TITLE_CAP_HEIGHT, stem, A_TRIANGLE_GAP))
+    elif c == "S" and CUSTOM_S:
+        d.append(custom_s(x, baseline, w, TITLE_CAP_HEIGHT, stem))
     else:
-        d.append(dw.Path(title_font.path(c, x, baseline, ts), fill=INK))
-        x += title_font.advance(c, ts)
-    x += TITLE_TRACKING
+        d.append(dw.Path(tf.path(c, x - tf.ink(c)[0], baseline), fill=INK))
+    x += w + LETTER_GAP
 
 # subtitle
 baseline2 = baseline + GAP_BETWEEN_LINES + SUBTITLE_CAP_HEIGHT
-x = PADDING + (content_w - sub_w) / 2
+x = PADDING + (content_w - sub_w) / 2 - sub_first_l
 for c in SUBTITLE:
     if c != " ":
-        d.append(dw.Path(sub_font.path(c, x, baseline2, ss), fill=INK))
-    x += sub_font.advance(c, ss) + SUBTITLE_TRACKING
+        d.append(dw.Path(sf.path(c, x, baseline2), fill=INK))
+    x += sf.advance(c) + track
 
 # ---------------------------------------------------------------- export
 d.save_svg(str(OUT_DIR / "salinas_logo.svg"))
